@@ -13,10 +13,21 @@ type UploadMode = 'default' | 'oci-out-of-order' | 'oci-x-depot'
 const FW_CFG_PATH = '/sys/firmware/qemu_fw_cfg/by_name/opt/dev.depot/config/raw'
 const client = new http.HttpClient('depot-snapshot-action')
 
+// Where this guest's vm3 config is. A Firecracker guest has no fw_cfg device:
+// vm3 puts the same JSON, padded with spaces, on a read-only disk that the
+// kernel command line names with depot.config=<device>.
+function configPath(): string {
+  const cmdline = fs.readFileSync('/proc/cmdline', 'utf8')
+  const arg = cmdline.split(/\s+/).find((a) => a.startsWith('depot.config='))
+  return arg ? arg.slice('depot.config='.length) : FW_CFG_PATH
+}
+
+// Block disk (Hyperblock) is what current hosts run, so it is the fallback
+// when the config cannot be read.
 async function detectDiskMode(): Promise<DiskMode> {
   try {
     let raw = ''
-    await exec.exec('sudo', ['cat', FW_CFG_PATH], {
+    await exec.exec('sudo', ['cat', configPath()], {
       listeners: {stdout: (data) => (raw += data.toString())},
       silent: true,
     })
@@ -24,9 +35,9 @@ async function detectDiskMode(): Promise<DiskMode> {
     if (config.block_disk) return 'block'
     if (config.overlay) return 'overlay'
   } catch (error) {
-    core.error(`Failed to detect disk mode, assuming overlay: ${error}`)
+    core.error(`Failed to detect disk mode, assuming block: ${error}`)
   }
-  return 'overlay'
+  return 'block'
 }
 
 async function run() {
