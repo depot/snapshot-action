@@ -11,6 +11,10 @@ type ImageRef = {scheme: string; host: string; repository: string; reference: st
 type UploadMode = 'default' | 'oci-out-of-order' | 'oci-x-depot'
 
 const FW_CFG_PATH = '/sys/firmware/qemu_fw_cfg/by_name/opt/dev.depot/config/raw'
+// The snapshot binary that started a background upload, so the wait step runs
+// the same binary without resolving and downloading it again. The DEPOT_ prefix
+// keeps it out of the environment a later snapshot persists.
+const SNAPSHOT_PATH_ENV = 'DEPOT_SNAPSHOT_PATH'
 const client = new http.HttpClient('depot-snapshot-action')
 
 async function detectDiskMode(): Promise<DiskMode> {
@@ -30,10 +34,18 @@ async function detectDiskMode(): Promise<DiskMode> {
 }
 
 async function run() {
+  const version = core.getInput('version')
+  if (core.getBooleanInput('wait')) {
+    const snapshotPath =
+      process.env[SNAPSHOT_PATH_ENV] || (await core.group('Installing snapshot tool', () => installSnapshot(version)))
+    await core.group('Waiting for the background snapshot', () => exec.exec('sudo', [snapshotPath, 'wait']))
+    return
+  }
+
+  const background = core.getBooleanInput('background')
   const token = await resolveToken()
   const images = resolveImages()
   const registryArgs = images.flatMap((image) => ['--registry', image])
-  const version = core.getInput('version')
   const snapshotFlags = resolveSnapshotFlags()
   const uploadMode = resolveUploadMode()
   const uploadModeArgs = uploadMode === 'default' ? [] : ['--upload-mode', uploadMode]
@@ -52,6 +64,7 @@ async function run() {
   })
 
   if (mode === 'overlay') {
+    if (background) throw new Error('background is supported only on block-disk runners.')
     const base = core.getInput('base')
     const upper = core.getInput('upper')
     const snapshot = core.getInput('snapshot')
@@ -109,10 +122,12 @@ async function run() {
         ...maskArgs,
       ]
       if (maxAge) args.push('--max-age', maxAge)
+      if (background) args.push('--background')
       await exec.exec('sudo', args, {
         env: snapshotEnvironment,
       })
     })
+    if (background) core.exportVariable(SNAPSHOT_PATH_ENV, snapshotPath)
   }
 }
 
