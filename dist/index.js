@@ -22867,10 +22867,15 @@ var fs3 = __toESM(require("node:fs"));
 var path5 = __toESM(require("node:path"));
 var FW_CFG_PATH = "/sys/firmware/qemu_fw_cfg/by_name/opt/dev.depot/config/raw";
 var client = new HttpClient("depot-snapshot-action");
+function configPath() {
+  const cmdline = fs3.readFileSync("/proc/cmdline", "utf8");
+  const arg = cmdline.split(/\s+/).find((a) => a.startsWith("depot.config="));
+  return arg ? arg.slice("depot.config=".length) : FW_CFG_PATH;
+}
 async function detectDiskMode() {
   try {
     let raw = "";
-    await exec("sudo", ["cat", FW_CFG_PATH], {
+    await exec("sudo", ["cat", configPath()], {
       listeners: { stdout: (data) => raw += data.toString() },
       silent: true
     });
@@ -22878,9 +22883,9 @@ async function detectDiskMode() {
     if (config.block_disk) return "block";
     if (config.overlay) return "overlay";
   } catch (error2) {
-    error(`Failed to detect disk mode, assuming overlay: ${error2}`);
+    error(`Failed to detect disk mode, assuming block: ${error2}`);
   }
-  return "overlay";
+  return "block";
 }
 async function run() {
   const token = await resolveToken();
