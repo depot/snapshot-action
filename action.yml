@@ -18,7 +18,8 @@ inputs:
       Full Depot image reference including organization, repository, and tag.
       Can be a single ref or a newline-delimited list of refs in the same repository.
       Example: "orgid.registry.depot.dev/repo:tag"
-    required: true
+      Required unless wait is true.
+    required: false
   base:
     description: |-
       Base block device for the snapshot.
@@ -58,4 +59,20 @@ inputs:
     description: |-
       A list of environment variables to exclude from the snapshot.
     default: ''
+    required: false
+  background:
+    description: |-
+      Finish the step once the disk is captured, and upload the snapshot while
+      the job's next steps run. Add a later step with wait set to true: it waits
+      for the upload and fails if the upload failed. Without it, the job can end
+      before the upload finishes, and then nothing is published. Only Hyperblock
+      host-overlay runners finish early; on others the step still waits for the
+      upload.
+    default: 'false'
+    required: false
+  wait:
+    description: |-
+      Wait for the upload of a snapshot that an earlier step started with
+      background set to true, and fail if it failed. Needs no other input.
+    default: 'false'
     required: false
