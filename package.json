@@ -5,6 +5,7 @@
     "build": "node build.cjs",
     "fmt": "prettier --write .",
     "fmt:check": "prettier --check .",
+    "test": "node --experimental-test-module-mocks --test test/*.test.mjs",
     "type-check": "tsc --noEmit"
   },
   "dependencies": {

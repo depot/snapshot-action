@@ -19,6 +19,13 @@ inputs:
       Can be a single ref or a newline-delimited list of refs in the same repository.
       Example: "orgid.registry.depot.dev/repo:tag"
     required: true
+  cleanup-docker:
+    description: |-
+      Set to true to remove runner-owned Docker containers and networks before
+      capture. Their logs are printed first. Leave disabled if later steps still
+      need these services. Customer-created resources, images and volumes are preserved.
+    default: 'false'
+    required: false
   base:
     description: |-
       Base block device for the snapshot.

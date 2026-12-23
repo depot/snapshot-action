@@ -14668,7 +14668,7 @@ var require_util4 = __commonJS({
     var { getEncoding } = require_encoding();
     var { serializeAMimeType, parseMIMEType } = require_data_url();
     var { types } = require("node:util");
-    var { StringDecoder } = require("string_decoder");
+    var { StringDecoder: StringDecoder2 } = require("string_decoder");
     var { btoa } = require("node:buffer");
     var staticPropertyDescriptors = {
       enumerable: true,
@@ -14759,7 +14759,7 @@ var require_util4 = __commonJS({
             dataURL += serializeAMimeType(parsed);
           }
           dataURL += ";base64,";
-          const decoder = new StringDecoder("latin1");
+          const decoder = new StringDecoder2("latin1");
           for (const chunk of bytes) {
             dataURL += btoa(decoder.write(chunk));
           }
@@ -14788,7 +14788,7 @@ var require_util4 = __commonJS({
         }
         case "BinaryString": {
           let binaryString = "";
-          const decoder = new StringDecoder("latin1");
+          const decoder = new StringDecoder2("latin1");
           for (const chunk of bytes) {
             binaryString += decoder.write(chunk);
           }
@@ -21585,6 +21585,9 @@ var _summary = new Summary();
 // node_modules/.pnpm/@actions+core@3.0.0/node_modules/@actions/core/lib/platform.js
 var import_os2 = __toESM(require("os"), 1);
 
+// node_modules/.pnpm/@actions+exec@3.0.0/node_modules/@actions/exec/lib/exec.js
+var import_string_decoder = require("string_decoder");
+
 // node_modules/.pnpm/@actions+exec@3.0.0/node_modules/@actions/exec/lib/toolrunner.js
 var os2 = __toESM(require("os"), 1);
 var events = __toESM(require("events"), 1);
@@ -22405,6 +22408,38 @@ function exec(commandLine, args, options) {
     return runner.exec();
   });
 }
+function getExecOutput(commandLine, args, options) {
+  return __awaiter6(this, void 0, void 0, function* () {
+    var _a, _b;
+    let stdout = "";
+    let stderr = "";
+    const stdoutDecoder = new import_string_decoder.StringDecoder("utf8");
+    const stderrDecoder = new import_string_decoder.StringDecoder("utf8");
+    const originalStdoutListener = (_a = options === null || options === void 0 ? void 0 : options.listeners) === null || _a === void 0 ? void 0 : _a.stdout;
+    const originalStdErrListener = (_b = options === null || options === void 0 ? void 0 : options.listeners) === null || _b === void 0 ? void 0 : _b.stderr;
+    const stdErrListener = (data) => {
+      stderr += stderrDecoder.write(data);
+      if (originalStdErrListener) {
+        originalStdErrListener(data);
+      }
+    };
+    const stdOutListener = (data) => {
+      stdout += stdoutDecoder.write(data);
+      if (originalStdoutListener) {
+        originalStdoutListener(data);
+      }
+    };
+    const listeners = Object.assign(Object.assign({}, options === null || options === void 0 ? void 0 : options.listeners), { stdout: stdOutListener, stderr: stdErrListener });
+    const exitCode = yield exec(commandLine, args, Object.assign(Object.assign({}, options), { listeners }));
+    stdout += stdoutDecoder.end();
+    stderr += stderrDecoder.end();
+    return {
+      exitCode,
+      stdout,
+      stderr
+    };
+  });
+}
 
 // node_modules/.pnpm/@actions+core@3.0.0/node_modules/@actions/core/lib/platform.js
 var platform = import_os2.default.platform();
@@ -22462,6 +22497,17 @@ function getMultilineInput(name, options) {
     return inputs;
   }
   return inputs.map((input) => input.trim());
+}
+function getBooleanInput(name, options) {
+  const trueValue = ["true", "True", "TRUE"];
+  const falseValue = ["false", "False", "FALSE"];
+  const val = getInput(name, options);
+  if (trueValue.includes(val))
+    return true;
+  if (falseValue.includes(val))
+    return false;
+  throw new TypeError(`Input does not meet YAML 1.2 "Core Schema" specification: ${name}
+Support boolean input list: \`true | True | TRUE | false | False | FALSE\``);
 }
 function setFailed(message) {
   process.exitCode = ExitCode.Failure;
@@ -22865,6 +22911,45 @@ function _getGlobal(key, defaultValue) {
 // src/index.ts
 var fs3 = __toESM(require("node:fs"));
 var path5 = __toESM(require("node:path"));
+
+// src/docker-cleanup.ts
+var import_node_fs = require("node:fs");
+async function cleanupDockerResources() {
+  if (!getBooleanInput("cleanup-docker") || !(0, import_node_fs.existsSync)("/var/run/docker.sock")) return;
+  const host = ["--host", "unix:///var/run/docker.sock"];
+  const env = { ...process.env, DOCKER_TLS: "", DOCKER_TLS_VERIFY: "", DOCKER_CERT_PATH: "" };
+  for (const kind of ["container", "network"]) {
+    const discover = async () => {
+      const { stdout: listed } = await getExecOutput(
+        "docker",
+        [...host, kind, "ls", ...kind === "container" ? ["--all"] : [], "--quiet"],
+        { env, silent: true, listeners: { stderr: (data) => process.stderr.write(data) } }
+      );
+      const ids = listed.trim().split(/\s+/).filter(Boolean);
+      if (ids.length === 0) return [];
+      const { stdout } = await getExecOutput("docker", [...host, kind, "inspect", ...ids], {
+        env,
+        silent: true,
+        listeners: { stderr: (data) => process.stderr.write(data) }
+      });
+      return JSON.parse(stdout);
+    };
+    const resources = await discover().catch(() => discover());
+    for (const resource of resources) {
+      const labels = resource.Labels ?? resource.Config?.Labels ?? {};
+      if (!Object.keys(labels).some((label) => label.startsWith("depot-runner-"))) continue;
+      if (kind === "network" && ["bridge", "host", "none"].includes(resource.Name ?? "")) continue;
+      if (kind === "container") {
+        await group(`Runner container logs: ${resource.Name ?? resource.Id}`, async () => {
+          await exec("docker", [...host, "container", "logs", resource.Id], { env, ignoreReturnCode: true });
+        });
+      }
+      await exec("docker", [...host, kind, "rm", ...kind === "container" ? ["--force"] : [], resource.Id], { env });
+    }
+  }
+}
+
+// src/index.ts
 var FW_CFG_PATH = "/sys/firmware/qemu_fw_cfg/by_name/opt/dev.depot/config/raw";
 var client = new HttpClient("depot-snapshot-action");
 function configPath() {
@@ -22905,6 +22990,7 @@ async function run() {
     info(`Detected disk mode: ${m}`);
     return m;
   });
+  await group("Cleaning runner Docker resources", cleanupDockerResources);
   if (mode === "overlay") {
     const base = getInput("base");
     const upper = getInput("upper");
