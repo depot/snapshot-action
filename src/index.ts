@@ -4,6 +4,7 @@ import * as http from '@actions/http-client'
 import * as toolCache from '@actions/tool-cache'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import {cleanupDockerResources} from './docker-cleanup'
 
 type ApiResponse = {ok: true; url: string} | {ok: false; error: string}
 type DiskMode = 'overlay' | 'block'
@@ -61,6 +62,8 @@ async function run() {
     core.info(`Detected disk mode: ${m}`)
     return m
   })
+
+  await core.group('Cleaning runner Docker resources', cleanupDockerResources)
 
   if (mode === 'overlay') {
     const base = core.getInput('base')
